@@ -53,7 +53,7 @@ hwmpz.o: hwmpz.c hwmpz.h
 hwmpz_tune.o: hwmpz_tune.c hwmem.h hwmpz.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
 
-rtree.o: rtree.c rtree.h hwmem.h hwmpz.h
+rtree.o: rtree.c rtree.h rforest_ops.h hwmem.h hwmpz.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
 
 rforest.o: rforest.c rforest.h rforest_ops.h hwmem.h hwmpz.h

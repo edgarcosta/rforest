@@ -7,69 +7,114 @@
     Pluggable ring arithmetic for rforest.
 
     The rforest algorithm evaluates a transition matrix M(x) at many points
-    using remainder forests.  By default M is a dim x dim matrix over Z[x],
-    so each "ring element" is a dim x dim integer matrix (dim^2 mpz_t's).
+    using remainder forests.  This abstraction factors the computation into
+    three algebraic structures:
 
-    When M has special algebraic structure (e.g. it lives in a truncated
-    polynomial ring), elements can be stored more compactly.  The rforest_ops
-    struct abstracts the arithmetic so rforest_ex() works with any ring.
+      N  -- moduli monoid (product tree of integers, handled by rtree_build)
+      M  -- transition element monoid (Mtree: elements multiply, have identity)
+      S  -- set with M-action and N-action (Rtree: row-vectors acted on by
+           M-elements and reduced modulo N-elements)
 
-    Storage convention
-    ------------------
-    - "dim" is the row-vector length: V has rows*dim entries, A has n*rows*dim.
-    - msize(dim) is the ring element size: dim*dim for general matrices,
-      or fewer for structured rings (e.g. dim for univariate truncated polys).
-    - The Mtree stores elements of msize(dim) entries per node.
-    - The Rtree stores rows*dim entries per node (row-vectors, not ring elements).
-    - rmult(C, A, r, B, dim, w, ctx): A and C have r*dim entries (r row-vectors),
-      B has msize(dim) entries (one ring element).
-    - eval_si(Y, M, dim, deg, x, w, ctx): M has msize(dim)*(deg+1) entries
-      (a polynomial in x with ring-element coefficients), Y has msize(dim) entries.
+    The rforest_ops struct provides the arithmetic for M and S.  The monoid N
+    is always Z (integer moduli), handled by existing rtree code.
+
+    Representation
+    --------------
+    Elements are opaque void* pointers.  The ops own all lifecycle management:
+    allocation, deallocation, copying, and tree construction.  The framework
+    (rforest_ex, rtree_build_ex, rtree_reduce_rows_ex) never inspects element
+    internals -- it treats them as black boxes passed to the callbacks.
+
+    Trees are void*** where tree[i] is level i (a void** array of 2^i element
+    pointers) and tree[i][j] is element j at level i.  For ops backed by flat
+    mpz_t arrays, the helpers rforest_mpz_tree_alloc/free provide standard
+    tree construction with contiguous backing storage and a pointer index.
+
+    See DESIGN.md for a comparison against alternative abstraction levels.
 */
 
 typedef struct rforest_ops_s {
     void *ctx;
 
-    /* Number of mpz_t entries per ring element.
-       For general matrices: d*d.
-       For Z[x1,...,xn]/(x1,...,xn)^e: C(n+e-1, n). */
-    int (*msize)(int d, void *ctx);
+    /* --- M-element lifecycle --- */
+
+    /* Allocate and initialize one M-element. */
+    void *(*m_alloc)(void *ctx);
+
+    /* Clear and free one M-element. */
+    void (*m_free)(void *M, void *ctx);
+
+    /* Copy: dst = src.  Must handle dst == src (no-op). */
+    void (*m_copy)(void *dst, const void *src, void *ctx);
+
+    /* --- Monoid M (transition elements in Mtree) --- */
 
     /* Set element to multiplicative identity. */
-    void (*set_one)(mpz_t *M, int d, void *ctx);
+    void (*m_set_one)(void *M, void *ctx);
 
-    /* Ring multiplication: C = A * B.  w is a workspace mpz_t.
-       A, B, C each have msize(d) entries.  C must not alias A or B. */
-    void (*mult)(mpz_t *C, mpz_t *A, mpz_t *B, int d, mpz_t w, void *ctx);
-
-    /* Row-vector multiplication: C = A * B.
-       A, C have r*d entries (r row-vectors of length d).
-       B has msize(d) entries (one ring element).
+    /* Monoid multiplication: C = A * B.
        C must not alias A or B. */
-    void (*rmult)(mpz_t *C, mpz_t *A, int r, mpz_t *B, int d, mpz_t w, void *ctx);
+    void (*m_mul)(void *C, const void *A, const void *B, void *ctx);
 
-    /* Evaluate a polynomial ring element at an integer x.
-       M has msize(d)*(deg+1) entries: coefficients of x^0, x^1, ..., x^deg,
-       each being a ring element of msize(d) mpz_t's.
-       Y has msize(d) entries: the evaluated ring element.
-       w points to deg+1 workspace mpz_t's. */
-    void (*eval_si)(mpz_t *Y, mpz_t *M, int d, int deg, long x, mpz_t *w, void *ctx);
+    /* Evaluate a polynomial M-element at an integer x.
+       M_poly contains deg+1 M-element coefficients (packed by the caller).
+       Y is a single M-element (output). */
+    void (*m_eval)(void *Y, const void *M_poly, int deg, long x, void *ctx);
 
-    /* Soft modular reduction: A[i] = B[i] mod m for i in [0,n).
-       Skips reduction if entries are already small enough. */
-    void (*mod)(mpz_t *A, mpz_t *B, long n, mpz_t m, void *ctx);
+    /* Soft modular reduction of one M-element. */
+    void (*m_reduce)(void *A, const void *B, mpz_t m, void *ctx);
 
-    /* Hard modular reduction: always reduces, no size check. */
-    void (*mod_hard)(mpz_t *A, mpz_t *B, long n, mpz_t m, void *ctx);
+    /* --- M-element tree lifecycle --- */
+
+    /* Allocate an Mtree with levels 0..ell.
+       Returns void*** where tree[i][j] is element j at level i,
+       with 2^i elements per level. */
+    void ***(*m_tree_alloc)(int ell, void *ctx);
+
+    /* Free an Mtree allocated by m_tree_alloc. */
+    void (*m_tree_free)(void ***tree, int ell, void *ctx);
+
+    /* --- S-element lifecycle --- */
+
+    void *(*s_alloc)(void *ctx);
+    void (*s_free)(void *S, void *ctx);
+    void (*s_copy)(void *dst, const void *src, void *ctx);
+
+    /* --- Set S (row-vectors in Rtree) with M-action and N-action --- */
+
+    /* Action of M on S: C = S * M.
+       C must not alias S or M. */
+    void (*s_act)(void *C, const void *S, const void *M, void *ctx);
+
+    /* Soft modular reduction of one S-element. */
+    void (*s_reduce)(void *A, const void *B, mpz_t m, void *ctx);
+
+    /* Hard modular reduction of one S-element. */
+    void (*s_reduce_hard)(void *A, const void *B, mpz_t m, void *ctx);
+
+    /* --- S-element tree lifecycle --- */
+
+    void ***(*s_tree_alloc)(int ell, void *ctx);
+    void (*s_tree_free)(void ***tree, int ell, void *ctx);
 } rforest_ops;
 
-/* General matrix ops: msize(d) = d*d.  Wraps the existing mpz_matrix_* and
-   mpz_rmatrix_* functions.  This is the default used by rforest(). */
-extern const rforest_ops rforest_ops_general;
+/* General matrix ops: wraps the existing mpz_matrix_* and mpz_rmatrix_*
+   functions.  Internally, M-elements are dim*dim mpz_t arrays,
+   S-elements are rows*dim mpz_t arrays. */
+void rforest_ops_general_init(rforest_ops *ops, int dim, int rows);
+void rforest_ops_general_clear(rforest_ops *ops);
 
-/* Extended entry point with pluggable ring ops.  Same semantics as rforest()
-   except ring element arithmetic is dispatched through ops. */
-void rforest_ex(mpz_t *A, mpz_t *V, int rows, mpz_t *M, int deg, int dim,
+/* Helpers for ops implementations backed by flat mpz_t arrays.
+   Allocate/free a tree with contiguous mpz_t backing storage per level
+   and a pointer index overlay.  n = number of mpz_t's per element. */
+void ***rforest_mpz_tree_alloc(int ell, int n);
+void rforest_mpz_tree_free(void ***tree, int ell, int n);
+
+/* Extended entry point with pluggable ring ops.
+   A is void** with n entries (pre-allocated S-elements, filled on return).
+   V is a single S-element (updated on return).
+   M_poly contains deg+1 M-element coefficients (packed by the caller). */
+void rforest_ex(void **A, void *V, const void *M_poly, int deg,
                 mpz_t *m, long kbase, long *ks, long n, mpz_t z, int kappa,
                 const rforest_ops *ops);
 

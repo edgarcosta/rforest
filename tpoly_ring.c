@@ -429,62 +429,162 @@ void tpoly_rmult(mpz_t *C, mpz_t *A, int r, mpz_t *B, int d, tpoly_ring *ring, m
     }
 }
 
-// --- rforest_ops wrappers ---
+// --- rforest_ops wrappers (opaque void* elements) ---
 
-static int tpoly_ops_msize(int d, void *ctx)
+typedef struct {
+    tpoly_ring *ring;
+    int rows;
+    int mn;          /* ring->nmonomials */
+    int sn;          /* rows * mn */
+    mpz_t w;         /* workspace for mult/rmult */
+    mpz_t *eval_w;   /* workspace for eval_si */
+    int eval_w_cap;
+} tpoly_ctx;
+
+static void *tpoly_ops_m_alloc(void *vctx)
 {
-    (void)d;
-    tpoly_ring *ring = (tpoly_ring *)ctx;
-    return ring->nmonomials;
+    tpoly_ctx *c = vctx;
+    return mpz_vec_alloc_and_init(c->mn);
 }
 
-static void tpoly_ops_set_one(mpz_t *M, int d, void *ctx)
+static void tpoly_ops_m_free(void *M, void *vctx)
 {
-    tpoly_set_one(M, d, (tpoly_ring *)ctx);
+    tpoly_ctx *c = vctx;
+    mpz_vec_clear_and_free(M, c->mn);
 }
 
-static void tpoly_ops_mult(mpz_t *C, mpz_t *A, mpz_t *B, int d, mpz_t w, void *ctx)
+static void tpoly_ops_m_copy(void *dst, const void *src, void *vctx)
 {
-    tpoly_mult(C, A, B, (tpoly_ring *)ctx, w);
+    tpoly_ctx *c = vctx;
+    mpz_vec_set(dst, (mpz_t*)src, c->mn);
 }
 
-static void tpoly_ops_rmult(mpz_t *C, mpz_t *A, int r, mpz_t *B, int d, mpz_t w, void *ctx)
+static void tpoly_ops_m_set_one(void *M, void *vctx)
 {
-    tpoly_rmult(C, A, r, B, d, (tpoly_ring *)ctx, w);
+    tpoly_ctx *c = vctx;
+    tpoly_set_one(M, 0, c->ring);
 }
 
-static void tpoly_ops_eval_si(mpz_t *Y, mpz_t *M, int d, int deg, long x, mpz_t *w, void *ctx)
+static void tpoly_ops_m_mul(void *C, const void *A, const void *B, void *vctx)
 {
-    tpoly_eval_si(Y, M, d, deg, x, w, (tpoly_ring *)ctx);
+    tpoly_ctx *c = vctx;
+    tpoly_mult(C, (mpz_t*)A, (mpz_t*)B, c->ring, c->w);
 }
 
-static void tpoly_ops_mod(mpz_t *A, mpz_t *B, long n, mpz_t m, void *ctx)
+static void tpoly_ops_m_eval(void *Y, const void *M_poly, int deg, long x, void *vctx)
 {
-    tpoly_mod(A, B, n, m, (tpoly_ring *)ctx);
+    tpoly_ctx *c = vctx;
+    if (deg + 1 > c->eval_w_cap) {
+        if (c->eval_w) mpz_vec_clear_and_free(c->eval_w, c->eval_w_cap);
+        c->eval_w = mpz_vec_alloc_and_init(deg + 1);
+        c->eval_w_cap = deg + 1;
+    }
+    tpoly_eval_si(Y, (mpz_t*)M_poly, 0, deg, x, c->eval_w, c->ring);
 }
 
-static void tpoly_ops_mod_hard(mpz_t *A, mpz_t *B, long n, mpz_t m, void *ctx)
+static void tpoly_ops_m_reduce(void *A, const void *B, mpz_t m, void *vctx)
 {
-    tpoly_mod_hard(A, B, n, m, (tpoly_ring *)ctx);
+    tpoly_ctx *c = vctx;
+    mpz_vec_mod(A, (mpz_t*)B, c->mn, m);
 }
 
-rforest_ops *rforest_ops_tpoly(int nvars, int trunc)
+static void ***tpoly_ops_m_tree_alloc(int ell, void *vctx)
 {
-    tpoly_ring *ring = tpoly_ring_init(nvars, trunc);
-    rforest_ops *ops = malloc(sizeof(rforest_ops));
-    ops->ctx = ring;
-    ops->msize = tpoly_ops_msize;
-    ops->set_one = tpoly_ops_set_one;
-    ops->mult = tpoly_ops_mult;
-    ops->rmult = tpoly_ops_rmult;
-    ops->eval_si = tpoly_ops_eval_si;
-    ops->mod = tpoly_ops_mod;
-    ops->mod_hard = tpoly_ops_mod_hard;
-    return ops;
+    tpoly_ctx *c = vctx;
+    return rforest_mpz_tree_alloc(ell, c->mn);
 }
 
-void rforest_ops_tpoly_free(rforest_ops *ops)
+static void tpoly_ops_m_tree_free(void ***tree, int ell, void *vctx)
 {
-    tpoly_ring_clear((tpoly_ring *)ops->ctx);
-    free(ops);
+    tpoly_ctx *c = vctx;
+    rforest_mpz_tree_free(tree, ell, c->mn);
+}
+
+static void *tpoly_ops_s_alloc(void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    return mpz_vec_alloc_and_init(c->sn);
+}
+
+static void tpoly_ops_s_free(void *S, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    mpz_vec_clear_and_free(S, c->sn);
+}
+
+static void tpoly_ops_s_copy(void *dst, const void *src, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    mpz_vec_set(dst, (mpz_t*)src, c->sn);
+}
+
+static void tpoly_ops_s_act(void *C, const void *S, const void *M, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    tpoly_rmult(C, (mpz_t*)S, c->rows, (mpz_t*)M, 0, c->ring, c->w);
+}
+
+static void tpoly_ops_s_reduce(void *A, const void *B, mpz_t m, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    mpz_vec_mod(A, (mpz_t*)B, c->sn, m);
+}
+
+static void tpoly_ops_s_reduce_hard(void *A, const void *B, mpz_t m, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    mpz_vec_mod_naive(A, (mpz_t*)B, c->sn, m);
+}
+
+static void ***tpoly_ops_s_tree_alloc(int ell, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    return rforest_mpz_tree_alloc(ell, c->sn);
+}
+
+static void tpoly_ops_s_tree_free(void ***tree, int ell, void *vctx)
+{
+    tpoly_ctx *c = vctx;
+    rforest_mpz_tree_free(tree, ell, c->sn);
+}
+
+void rforest_ops_tpoly_init(rforest_ops *ops, int nvars, int trunc, int rows)
+{
+    tpoly_ctx *c = malloc(sizeof(tpoly_ctx));
+    c->ring = tpoly_ring_init(nvars, trunc);
+    c->rows = rows;
+    c->mn = c->ring->nmonomials;
+    c->sn = rows * c->mn;
+    mpz_init(c->w);
+    c->eval_w = NULL;
+    c->eval_w_cap = 0;
+
+    ops->ctx = c;
+    ops->m_alloc = tpoly_ops_m_alloc;
+    ops->m_free = tpoly_ops_m_free;
+    ops->m_copy = tpoly_ops_m_copy;
+    ops->m_set_one = tpoly_ops_m_set_one;
+    ops->m_mul = tpoly_ops_m_mul;
+    ops->m_eval = tpoly_ops_m_eval;
+    ops->m_reduce = tpoly_ops_m_reduce;
+    ops->m_tree_alloc = tpoly_ops_m_tree_alloc;
+    ops->m_tree_free = tpoly_ops_m_tree_free;
+    ops->s_alloc = tpoly_ops_s_alloc;
+    ops->s_free = tpoly_ops_s_free;
+    ops->s_copy = tpoly_ops_s_copy;
+    ops->s_act = tpoly_ops_s_act;
+    ops->s_reduce = tpoly_ops_s_reduce;
+    ops->s_reduce_hard = tpoly_ops_s_reduce_hard;
+    ops->s_tree_alloc = tpoly_ops_s_tree_alloc;
+    ops->s_tree_free = tpoly_ops_s_tree_free;
+}
+
+void rforest_ops_tpoly_clear(rforest_ops *ops)
+{
+    tpoly_ctx *c = (tpoly_ctx *)ops->ctx;
+    mpz_clear(c->w);
+    if (c->eval_w) mpz_vec_clear_and_free(c->eval_w, c->eval_w_cap);
+    tpoly_ring_clear(c->ring);
+    free(c);
+    ops->ctx = NULL;
 }

@@ -279,27 +279,31 @@ static void test_eval_si(void)
 static void test_ops_construction(void)
 {
     printf("Testing rforest_ops_tpoly construction...\n");
-    rforest_ops *ops = rforest_ops_tpoly(1, 3);  // Z[x]/(x^3)
-    check(ops->msize(42, ops->ctx) == 3, "tpoly ops msize == 3 (ignores d)");
+    rforest_ops ops;
+    rforest_ops_tpoly_init(&ops, 1, 3, 1);  // Z[x]/(x^3), 1 row
 
-    mpz_t a[3], b[3], c[3], w;
-    for (int i = 0; i < 3; i++) { mpz_init(a[i]); mpz_init(b[i]); mpz_init(c[i]); }
-    mpz_init(w);
+    void *a = ops.m_alloc(ops.ctx);
+    void *b = ops.m_alloc(ops.ctx);
+    void *c = ops.m_alloc(ops.ctx);
 
-    ops->set_one(a, 3, ops->ctx);
-    check(mpz_cmp_ui(a[0], 1) == 0, "ops set_one [0] == 1");
-    check(mpz_cmp_ui(a[1], 0) == 0, "ops set_one [1] == 0");
-    check(mpz_cmp_ui(a[2], 0) == 0, "ops set_one [2] == 0");
+    ops.m_set_one(a, ops.ctx);
+    mpz_t *ap = (mpz_t*)a;
+    check(mpz_cmp_ui(ap[0], 1) == 0, "ops set_one [0] == 1");
+    check(mpz_cmp_ui(ap[1], 0) == 0, "ops set_one [1] == 0");
+    check(mpz_cmp_ui(ap[2], 0) == 0, "ops set_one [2] == 0");
 
-    mpz_set_ui(b[0], 2); mpz_set_ui(b[1], 3); mpz_set_ui(b[2], 4);
-    ops->mult(c, a, b, 3, w, ops->ctx);
-    check(mpz_cmp_ui(c[0], 2) == 0, "ops 1*b == b [0]");
-    check(mpz_cmp_ui(c[1], 3) == 0, "ops 1*b == b [1]");
-    check(mpz_cmp_ui(c[2], 4) == 0, "ops 1*b == b [2]");
+    mpz_t *bp = (mpz_t*)b;
+    mpz_set_ui(bp[0], 2); mpz_set_ui(bp[1], 3); mpz_set_ui(bp[2], 4);
+    ops.m_mul(c, a, b, ops.ctx);
+    mpz_t *cp = (mpz_t*)c;
+    check(mpz_cmp_ui(cp[0], 2) == 0, "ops 1*b == b [0]");
+    check(mpz_cmp_ui(cp[1], 3) == 0, "ops 1*b == b [1]");
+    check(mpz_cmp_ui(cp[2], 4) == 0, "ops 1*b == b [2]");
 
-    for (int i = 0; i < 3; i++) { mpz_clear(a[i]); mpz_clear(b[i]); mpz_clear(c[i]); }
-    mpz_clear(w);
-    rforest_ops_tpoly_free(ops);
+    ops.m_free(a, ops.ctx);
+    ops.m_free(b, ops.ctx);
+    ops.m_free(c, ops.ctx);
+    rforest_ops_tpoly_clear(&ops);
 }
 
 // Test 7: FFT vs naive consistency (large entries)
@@ -463,8 +467,9 @@ static void test_end_to_end_univariate(void)
     // M has nm*(deg+1) = 2*2 = 4 entries
     // M[0] = 1 (const term, x^0 coeff), M[1] = 2 (const term, x^1 coeff)
     // M[2] = 1 (linear term, x^0 coeff), M[3] = 0 (linear term, x^1 coeff)
-    rforest_ops *ops = rforest_ops_tpoly(1, d);
-    int nm = ops->msize(d, ops->ctx);  // should be 2
+    rforest_ops ops;
+    rforest_ops_tpoly_init(&ops, 1, d, rows);
+    int nm = d;  // Z[x]/(x^2) has 2 monomials = d
 
     mpz_t *M_ring = mpz_vec_alloc_and_init(nm * (deg + 1));
     mpz_set_ui(M_ring[0], 1); mpz_set_ui(M_ring[1], 2);  // constant: 1 + 2x
@@ -474,16 +479,16 @@ static void test_end_to_end_univariate(void)
     mpz_init(z_ring);
     mproduct(z_ring, m, n);
 
-    // For tpoly, dim = nm = 2 (the ring element size IS the dimension in rforest_ex)
-    // Wait: dim should match how V and A are sized. V has rows*dim entries.
-    // For the ring case, V has rows*nm entries, so we pass dim=nm.
-    // But then msize(nm) for tpoly returns ring->nmonomials which is independent of d...
-    // Since msize ignores d for tpoly, this works out.
     mpz_t *V_ring = mpz_vec_alloc_and_init(rows * nm);
     mpz_set_ui(V_ring[0], 1); mpz_set_ui(V_ring[1], 0);
     mpz_t *A_ring = mpz_vec_alloc_and_init(n * rows * nm);
 
-    rforest_ex(A_ring, V_ring, rows, M_ring, deg, nm, m, 1, k, n, z_ring, 3, ops);
+    int sn = rows * nm;
+    void **A_ring_ptrs = malloc(n * sizeof(void*));
+    for (long i = 0; i < n; i++)
+        A_ring_ptrs[i] = (void*)(A_ring + i * sn);
+
+    rforest_ex(A_ring_ptrs, (void*)V_ring, (const void*)M_ring, deg, m, 1, k, n, z_ring, 3, &ops);
 
     // Compare results
     int match = 1;
@@ -505,6 +510,7 @@ static void test_end_to_end_univariate(void)
     mpz_vec_clear_and_free(V_gen, rows * d);
     mpz_vec_clear_and_free(A_gen, n * rows * d);
     mpz_clear(z_gen);
+    free(A_ring_ptrs);
     mpz_vec_clear_and_free(M_ring, nm * (deg + 1));
     mpz_vec_clear_and_free(V_ring, rows * nm);
     mpz_vec_clear_and_free(A_ring, n * rows * nm);
@@ -512,7 +518,7 @@ static void test_end_to_end_univariate(void)
     free(k);
     for (long i = 0; i < n; i++) mpz_clear(m[i]);
     free(m);
-    rforest_ops_tpoly_free(ops);
+    rforest_ops_tpoly_clear(&ops);
     hw_mpz_clear();
     hw_mem_clear();
 }

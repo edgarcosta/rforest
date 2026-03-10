@@ -12,7 +12,7 @@
 mpz_t **rtree_alloc (int ell, int n)
 {
     mpz_t **t;
-    
+
     assert ( n >= 1 && ell >= 0 );
     t = hw_malloc ((ell+1)*sizeof(*t));
     for ( int i = 0 ; i <= ell ; i++ ) t[i] = mpz_vec_alloc_and_init (n*(1L<<i));
@@ -47,23 +47,13 @@ void rtree_build_div (mpz_t **t, int ell, int d, mpz_t div)
     mpz_clear(w);
 }
 
-// generic version of rtree_build using ops
-void rtree_build_ex (mpz_t **t, int ell, int d, const rforest_ops *ops)
+// generic version of rtree_build using ops (opaque void* elements)
+void rtree_build_ex (void ***t, int ell, const rforest_ops *ops)
 {
-    mpz_t w;
-    int n = ops->msize(d, ops->ctx);
-    assert(ell >= 0 && d > 0);
-    if (n == 1) {
-        for (int i = ell-1; i >= 0; i--)
-            for (long j = (1L<<i)-1; j >= 0; j--)
-                mpz_mul(t[i][j], t[i+1][2*j], t[i+1][2*j+1]);
-        return;
-    }
-    mpz_init2(w, (1<<ell) * mpz_vec_height(t[ell] + (1<<(ell-1))*n, n));
+    assert(ell >= 0);
     for (int i = ell-1; i >= 0; i--)
         for (long j = (1L<<i)-1; j >= 0; j--)
-            ops->mult(t[i]+j*n, t[i+1]+2*j*n, t[i+1]+(2*j+1)*n, d, w, ops->ctx);
-    mpz_clear(w);
+            ops->m_mul(t[i][j], t[i+1][2*j], t[i+1][2*j+1], ops->ctx);
 }
 
 // given a product tree of d x d matrices and a product tree of moduli, and computes the remainder tree of d-vectors starting from V
@@ -123,7 +113,7 @@ void rtree_reduce_rows (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, i
     mpz_t w;
     mpz_t *R, *M;
      int i;
-    
+
     R = mpz_vec_alloc_and_init (r*d);
     M = mpz_vec_alloc_and_init (d*d);
     mpz_init(w);
@@ -156,28 +146,24 @@ void rtree_reduce_rows (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, i
     mpz_vec_clear_and_free (M, d*d);
 }
 
-// generic version of rtree_reduce_rows using ops
-// Rtree stores r*d entries per node (row-vectors), Mtree stores mn entries per node (ring elements)
-void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, int d, int r, const rforest_ops *ops)
+// generic version of rtree_reduce_rows using ops (opaque void* elements)
+// Rtree stores S-elements per node (row-vectors), Mtree stores M-elements per node (ring elements)
+void rtree_reduce_rows_ex (void ***Rtree, const void *V, void ***Mtree, mpz_t **mtree, int ell, const rforest_ops *ops)
 {
-    mpz_t w;
-    int mn = ops->msize(d, ops->ctx);  // entries per ring element
-    int vn = r * d;                     // entries in row-vector block
+    void *R = ops->s_alloc(ops->ctx);
+    void *M = ops->m_alloc(ops->ctx);
     int i;
 
-    mpz_t *R = mpz_vec_alloc_and_init(vn);
-    mpz_t *M = mpz_vec_alloc_and_init(mn);
-    mpz_init(w);
-    ops->mod(Rtree[0], V, vn, mtree[0][0], ops->ctx);
+    ops->s_reduce(Rtree[0][0], V, mtree[0][0], ops->ctx);
     for (i = 1; i <= ell-4; i++) {
         for (long j = (1L<<i)-1; j >= 0; j--) {
             if (!(j&1)) {
-                ops->mod(Rtree[i]+j*vn, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce(Rtree[i][j], Rtree[i-1][j/2], mtree[i][j], ops->ctx);
             } else {
-                ops->mod(M, Mtree[i]+(j-1)*mn, mn, mtree[i][j], ops->ctx);
-                ops->mod(R, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
-                ops->rmult(Rtree[i]+j*vn, R, r, M, d, w, ops->ctx);
-                ops->mod(Rtree[i]+j*vn, Rtree[i]+j*vn, vn, mtree[i][j], ops->ctx);
+                ops->m_reduce(M, Mtree[i][j-1], mtree[i][j], ops->ctx);
+                ops->s_reduce(R, Rtree[i-1][j/2], mtree[i][j], ops->ctx);
+                ops->s_act(Rtree[i][j], R, M, ops->ctx);
+                ops->s_reduce(Rtree[i][j], Rtree[i][j], mtree[i][j], ops->ctx);
             }
         }
     }
@@ -185,18 +171,17 @@ void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree
     for (; i <= ell; i++) {
         for (long j = (1L<<i)-1; j >= 0; j--) {
             if (!(j&1)) {
-                ops->mod_hard(Rtree[i]+j*vn, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce_hard(Rtree[i][j], Rtree[i-1][j/2], mtree[i][j], ops->ctx);
             } else {
-                ops->mod_hard(R, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce_hard(R, Rtree[i-1][j/2], mtree[i][j], ops->ctx);
                 // don't reduce the sibling matrix
-                ops->rmult(Rtree[i]+j*vn, R, r, Mtree[i]+(j-1)*mn, d, w, ops->ctx);
-                ops->mod(Rtree[i]+j*vn, Rtree[i]+j*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_act(Rtree[i][j], R, Mtree[i][j-1], ops->ctx);
+                ops->s_reduce(Rtree[i][j], Rtree[i][j], mtree[i][j], ops->ctx);
             }
         }
     }
-    mpz_clear(w);
-    mpz_vec_clear_and_free(R, vn);
-    mpz_vec_clear_and_free(M, mn);
+    ops->s_free(R, ops->ctx);
+    ops->m_free(M, ops->ctx);
 }
 
 void rtree_free (mpz_t **t, int ell, int n)
