@@ -648,3 +648,101 @@ void zz_mpnfft_poly_matrix_mul(zz_mpnfft_poly_t* rop,
   for (unsigned i = 0; i < dim1 * dim3; i++)
     rop[i]->size = points;
 }
+
+
+// Truncated convolution in FFT domain using precomputed convolution table.
+// For each output gamma in [0, d), computes:
+//   rop[gamma] = sum over (alpha, beta) pairs with alpha+beta=gamma of op1[alpha]*op2[beta]
+// The pairs are encoded in conv_offsets/conv_pairs (same format as tpoly_ring).
+void zz_mpnfft_poly_tconv(zz_mpnfft_poly_t *rop,
+                           zz_mpnfft_poly_t *op1,
+                           zz_mpnfft_poly_t *op2,
+                           int *conv_offsets,
+                           int (*conv_pairs)[2],
+                           unsigned d, int threads)
+{
+  zz_moduli_t *moduli = (*rop)->params->moduli;
+  unsigned num_primes = (*rop)->params->num_primes;
+  size_t points = (*rop)->params->points;
+
+  for (unsigned i = 0; i < d; i++)
+    zz_mpnfft_poly_alloc(rop[i]);
+
+  // work in chunks, try to fit everything in L1
+  // We need space for 2*d input entries + d output (double-wide) entries
+  size_t chunk = 4096 / (3 * d);
+  if (chunk < 16)
+    chunk = 16;
+
+  for (unsigned g = 0; g < num_primes; g++)
+    {
+      fft62_mod_t *mod = &moduli->fft62_mod[g];
+      uint64_t p = mod->p;
+      uint64_t pinv = mod->pinv;
+      uint64_t Bmodp = mod->B;
+
+      {
+        uint64_t *src1_temp = zz_malloc(d * chunk * sizeof(uint64_t));
+        uint64_t *src2_temp = zz_malloc(d * chunk * sizeof(uint64_t));
+        uint64_t *dest_temp = zz_malloc(2 * d * chunk * sizeof(uint64_t));
+
+        for (size_t h0 = 0; h0 < points; h0 += chunk)
+          {
+            size_t h1 = MIN(h0 + chunk, points);
+            size_t len = h1 - h0;
+
+            // copy inputs, reduce from [0, 2p) to [0, p)
+            for (unsigned i = 0; i < d; i++)
+              chunk_copy_in(src1_temp + i * chunk, op1[i], g, h0, len, p);
+            for (unsigned i = 0; i < d; i++)
+              chunk_copy_in(src2_temp + i * chunk, op2[i], g, h0, len, p);
+
+            // Convolution loop: for each output gamma
+            for (unsigned gamma = 0; gamma < d; gamma++)
+              {
+                uint64_t *dest = dest_temp + 2 * gamma * chunk;
+                int start = conv_offsets[gamma];
+                int end = conv_offsets[gamma + 1];
+
+                if (start >= end)
+                  {
+                    // zero output
+                    for (size_t h = 0; h < 2 * len; h++)
+                      dest[h] = 0;
+                    continue;
+                  }
+
+                // first pair
+                int a0 = conv_pairs[start][0], b0 = conv_pairs[start][1];
+                chunk_mul(dest, src1_temp + a0 * chunk, src2_temp + b0 * chunk, len);
+
+                // remaining pairs
+                for (int pp = start + 1; pp < end; pp++)
+                  {
+                    if ((pp - start) % 16 == 0)
+                      chunk_reduce(dest, len, p, pinv, Bmodp);
+                    chunk_addmul(dest,
+                                 src1_temp + conv_pairs[pp][0] * chunk,
+                                 src2_temp + conv_pairs[pp][1] * chunk,
+                                 len);
+                  }
+              }
+
+            // copy output to rop, and reduce to [0, 2p)
+            for (unsigned gamma = 0; gamma < d; gamma++)
+              {
+                uint64_t *dest = dest_temp + 2 * gamma * chunk;
+                uint64_t *out = rop[gamma]->data[g] + h0;
+                chunk_reduce_out(out, dest, len, p, pinv, Bmodp);
+              }
+          }
+
+        zz_free(src1_temp, d * chunk * sizeof(uint64_t));
+        zz_free(src2_temp, d * chunk * sizeof(uint64_t));
+        zz_free(dest_temp, 2 * d * chunk * sizeof(uint64_t));
+      }
+    }
+
+  for (unsigned i = 0; i < d; i++)
+    rop[i]->size = points;
+}

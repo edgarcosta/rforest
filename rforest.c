@@ -6,85 +6,92 @@
 
 #define _max(a,b) ((a)>(b)?(a):(b))
 
-void rforest (mpz_t *A, mpz_t *V, int rows, mpz_t *M, int deg, int dim, mpz_t *m, long kbase, long *ks, long n, mpz_t z, int kappa)
+void rforest_ex (mpz_t *A, mpz_t *V, int rows, mpz_t *M, int deg, int dim, mpz_t *m, long kbase, long *ks, long n, mpz_t z, int kappa, const rforest_ops *ops)
 {
+    int mn = ops->msize(dim, ops->ctx);  // entries per ring element (dim*dim for general)
+    int vn = rows * dim;                 // entries in V (row-vectors always have dim entries per row)
+
     assert ( A && V && rows > 0 && M && deg >= 0 && dim > 0 && m && ks && n >= 0 && kappa >= 0 );
     if ( !n ) return;
 
-    int ell = _ui_len(n) - kappa; // we will use <= 2^kappa trees of height ell.
+    int ell = _ui_len(n) - kappa;
     if ( ell < 0 ) ell = 0;
 
     hw_mem_init(0);
     hw_mpz_setup();
 
     // working space
-    mpz_t *w = mpz_vec_alloc_and_init2 (_max(deg,rows*dim)+1, mpz_bits(z));
+    mpz_t *w = mpz_vec_alloc_and_init2 (_max(deg,vn)+1, mpz_bits(z));
 
     if ( !ell ) {
 
-        mpz_t *Mk = mpz_vec_alloc_and_init (dim*dim);
+        mpz_t *Mk = mpz_vec_alloc_and_init (mn);
+        mpz_t *tmp = mpz_vec_alloc_and_init (vn);
         for ( long k = kbase, i = 0 ; i < n ; i++ ) {
             long nextk = ks[i];  assert(nextk >= k);
             while ( k < nextk ) {
-                mpz_poly_matrix_eval_si (Mk, M, dim, deg, k++, w);
-                mpz_rmatrix_mult_mod_inplace (V, rows, Mk, dim, z, w);
+                ops->eval_si (Mk, M, dim, deg, k++, w, ops->ctx);
+                ops->rmult(tmp, V, rows, Mk, dim, w[0], ops->ctx);
+                ops->mod(V, tmp, vn, z, ops->ctx);
             }
-            mpz_vec_mod_hard (A+i*rows*dim, V, rows*dim, m[i]);
+            ops->mod_hard (A+i*vn, V, vn, m[i], ops->ctx);
             mpz_divexact (z, z, m[i]);
-            mpz_rmatrix_mod (V, V, rows, dim, z);
+            ops->mod (V, V, vn, z, ops->ctx);
         }
-        mpz_vec_clear_and_free (Mk, dim*dim);
+        mpz_vec_clear_and_free (tmp, vn);
+        mpz_vec_clear_and_free (Mk, mn);
 
     } else {
 
-        mpz_t *W0 = mpz_matrix_alloc_and_init (dim), *W1 = mpz_matrix_alloc_and_init (dim);
-        mpz_t **mtree = rtree_alloc (ell, 1), **Mtree = rtree_alloc (ell, dim*dim), **Rtree = rtree_alloc (ell, rows*dim);
+        mpz_t *W0 = mpz_vec_alloc_and_init (mn), *W1 = mpz_vec_alloc_and_init (mn);
+        mpz_t **mtree = rtree_alloc (ell, 1), **Mtree = rtree_alloc (ell, mn), **Rtree = rtree_alloc (ell, vn);
+        mpz_t *tmp = mpz_vec_alloc_and_init (vn);
         long i, s, k = kbase, t = 1L << ell;
-        for ( s = 0 ; s <= n ; s += t ) {   // we need to insert 1 at the start of the modulus array so we have n+1 moduli
+        for ( s = 0 ; s <= n ; s += t ) {
             long i0 = s;
             long i1 = i0+t;
 
-            // set moduli for current subtree, pad with 1's if necessary, note that i shifts by 1
-            if ( !i0 ) mpz_set_one(mtree[ell][0]);  // insert 1 at the begining
+            if ( !i0 ) mpz_set_one(mtree[ell][0]);
             for ( long i = i0?i0:1 ; i < i1 ; i++ ) if ( i <= n ) mpz_set (mtree[ell][i-i0],m[i-1]); else mpz_set_one(mtree[ell][i-i0]);
 
-            // set leaves of matrix tree using transition matrix
-            // note that i is not shifted by 1
+            // set leaves of matrix tree
             mpz_t *Mk = Mtree[ell];
-            for ( i = i0 ; i < i1 && i < n ; i++, Mk += dim*dim ) {
+            for ( i = i0 ; i < i1 && i < n ; i++, Mk += mn ) {
                 long nextk = ks[i];  assert(nextk >= k);
-                if ( k == nextk ) mpz_matrix_set_one (Mk, dim); else mpz_poly_matrix_eval_si (Mk, M, dim, deg, k++, w);
+                if ( k == nextk ) ops->set_one (Mk, dim, ops->ctx); else ops->eval_si (Mk, M, dim, deg, k++, w, ops->ctx);
                 while ( k < nextk ) {
-                    mpz_matrix_set (W0, Mk, dim);
-                    mpz_poly_matrix_eval_si (W1, M, dim, deg, k++, w);
-                    mpz_matrix_mult (Mk, W0, W1, dim, w[0]);
+                    mpz_vec_set (W0, Mk, mn);
+                    ops->eval_si (W1, M, dim, deg, k++, w, ops->ctx);
+                    ops->mult (Mk, W0, W1, dim, w[0], ops->ctx);
                 }
             }
-            for ( ; i < i1 ; i++, Mk += dim*dim ) mpz_matrix_set_one (Mk, dim); // pad with the identity matrix
+            for ( ; i < i1 ; i++, Mk += mn ) ops->set_one (Mk, dim, ops->ctx);
 
-            // Run the remainder tree algorithm: build/build/reduce
-            rtree_build (mtree, ell, 1);  rtree_build (Mtree, ell, dim);
-            rtree_reduce_rows (Rtree, V, Mtree, mtree, ell, dim, rows);
+            rtree_build (mtree, ell, 1);  rtree_build_ex (Mtree, ell, dim, ops);
+            rtree_reduce_rows_ex (Rtree, V, Mtree, mtree, ell, dim, rows, ops);
 
-            // copy leaves of current tree to output -- use mpz_vec_mod_naive to force a hard mod (leaf values should be small)
-            // note that i shifts by 1
             for ( i = i0?i0:1 ; i < i1 && i <= n ; i++ ) {
-                mpz_vec_mod_naive (A+(i-1)*rows*dim, Rtree[ell] + (i-i0)*(rows*dim), rows*dim, m[i-1]);
+                ops->mod_hard (A+(i-1)*vn, Rtree[ell] + (i-i0)*vn, vn, m[i-1], ops->ctx);
             }
-            // update the modulus and transfer vector
             mpz_divexact (z, z, mtree[0][0]);
-            mpz_rmatrix_mult_mod_inplace (V, rows, Mtree[0], dim, z, w);
+            ops->rmult(tmp, V, rows, Mtree[0], dim, w[0], ops->ctx);
+            ops->mod(V, tmp, vn, z, ops->ctx);
         }
-        mpz_matrix_clear_and_free (W0, dim); mpz_matrix_clear_and_free (W1, dim);
-        rtree_free (mtree, ell, 1);  rtree_free (Mtree, ell, dim*dim);  rtree_free (Rtree, ell, rows*dim);
+        mpz_vec_clear_and_free (tmp, vn);
+        mpz_vec_clear_and_free (W0, mn); mpz_vec_clear_and_free (W1, mn);
+        rtree_free (mtree, ell, 1);  rtree_free (Mtree, ell, mn);  rtree_free (Rtree, ell, vn);
     }
 
-    mpz_vec_clear_and_free (w, _max(deg,rows*dim)+1);
+    mpz_vec_clear_and_free (w, _max(deg,vn)+1);
     hw_mpz_clear();
     hw_mem_clear();
 
-    // for consistency reduce V = V mod z before returning (note mpz_rmatrix_mod does a soft reduction)
-    mpz_vec_mod_naive (V, V, rows*dim, z);
+    mpz_vec_mod_naive (V, V, vn, z);
+}
+
+void rforest (mpz_t *A, mpz_t *V, int rows, mpz_t *M, int deg, int dim, mpz_t *m, long kbase, long *ks, long n, mpz_t z, int kappa)
+{
+    rforest_ex (A, V, rows, M, deg, dim, m, kbase, ks, n, z, kappa, &rforest_ops_general);
 }
 
 

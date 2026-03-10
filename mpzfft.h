@@ -121,6 +121,16 @@ void mpzfft_matrix_mul(mpzfft_t* rop, mpzfft_t* op1, mpzfft_t* op2,
 
 
 
+// truncated convolution in FFT domain using convolution table
+static inline
+void mpzfft_tconv(mpzfft_t *rop, mpzfft_t *op1, mpzfft_t *op2,
+                  int *conv_offsets, int (*conv_pairs)[2],
+                  unsigned d, int threads)
+{
+  zz_mpnfft_poly_tconv(rop, op1, op2, conv_offsets, conv_pairs, d, threads);
+}
+
+
 typedef zz_mpnfft_mod_t mpzfft_mod_t;
 
 
