@@ -36,6 +36,9 @@ static inline void hw_mpzfft_clear ()
 void hw_mpz_setup (void) { hw_mpzfft_setup ();}
 void hw_mpz_clear (void) { hw_mpzfft_clear (); }
 
+// Accessor for tpoly FFT routines
+zz_moduli_t *_tpoly_get_moduli(void) { return &zz_moduli; }
+
 mpz_t *mpz_vec_mod_fft (mpz_t *A, mpz_t *B, long n, mpz_t m)
 {
     mpzfft_mod_t mod;

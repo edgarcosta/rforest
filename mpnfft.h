@@ -146,5 +146,16 @@ void zz_mpnfft_poly_matrix_mul(zz_mpnfft_poly_t* rop,
 			       unsigned dim1, unsigned dim2, unsigned dim3,
 			       int threads);
 
+// Truncated convolution in FFT domain using precomputed convolution table.
+// For each output gamma in [0, d), computes:
+//   rop[gamma] = sum_{(alpha,beta)} op1[alpha]*op2[beta]
+// where (alpha,beta) pairs for each gamma are given by conv_offsets/conv_pairs.
+void zz_mpnfft_poly_tconv(zz_mpnfft_poly_t *rop,
+                           zz_mpnfft_poly_t *op1,
+                           zz_mpnfft_poly_t *op2,
+                           int *conv_offsets,
+                           int (*conv_pairs)[2],
+                           unsigned d, int threads);
+
 
 #endif
