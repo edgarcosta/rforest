@@ -15,7 +15,7 @@ void rtree_free (mpz_t **t, int ell, int n);
   Output: M[i,j] = M[i+1][2*j] * M[i+1,j*2+1] for 0 <= i < ell and 0 <= j < 2^i
 */
 void rtree_build (mpz_t **Mtree, int ell, int r);
-void rtree_build_ex (mpz_t **Mtree, int ell, int d, const struct rforest_ops_s *ops);
+void rtree_build_ex (mpz_t **Mtree, int ell, const struct rforest_ops_s *ops);
 void rtree_build_div (mpz_t **Mtree, int ell, int r, mpz_t div);    // div is an integer that will be removed from each pair-wise product (must exactly divide)
 
 /*
@@ -29,7 +29,7 @@ void rtree_reduce (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int el
 
 // Same as rtree_reduce except now V is a rows*r matrix instead of a single row vector of length r
 void rtree_reduce_rows (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, int r, int rows);
-void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, int d, int rows, const struct rforest_ops_s *ops);
+void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, const struct rforest_ops_s *ops);
 
 void rtree_remainders_d (mpz_t V[], mpz_t z, mpz_t C[], mpz_t M[], int d, mpz_t **mtree, int ell);
 

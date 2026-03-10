@@ -48,11 +48,11 @@ void rtree_build_div (mpz_t **t, int ell, int d, mpz_t div)
 }
 
 // generic version of rtree_build using ops
-void rtree_build_ex (mpz_t **t, int ell, int d, const rforest_ops *ops)
+void rtree_build_ex (mpz_t **t, int ell, const rforest_ops *ops)
 {
     mpz_t w;
-    int n = ops->msize(d, ops->ctx);
-    assert(ell >= 0 && d > 0);
+    int n = ops->m_len;
+    assert(ell >= 0);
     if (n == 1) {
         for (int i = ell-1; i >= 0; i--)
             for (long j = (1L<<i)-1; j >= 0; j--)
@@ -62,7 +62,7 @@ void rtree_build_ex (mpz_t **t, int ell, int d, const rforest_ops *ops)
     mpz_init2(w, (1<<ell) * mpz_vec_height(t[ell] + (1<<(ell-1))*n, n));
     for (int i = ell-1; i >= 0; i--)
         for (long j = (1L<<i)-1; j >= 0; j--)
-            ops->mult(t[i]+j*n, t[i+1]+2*j*n, t[i+1]+(2*j+1)*n, d, w, ops->ctx);
+            ops->m_mul(t[i]+j*n, t[i+1]+2*j*n, t[i+1]+(2*j+1)*n, w, ops->ctx);
     mpz_clear(w);
 }
 
@@ -157,27 +157,27 @@ void rtree_reduce_rows (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, i
 }
 
 // generic version of rtree_reduce_rows using ops
-// Rtree stores r*d entries per node (row-vectors), Mtree stores mn entries per node (ring elements)
-void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, int d, int r, const rforest_ops *ops)
+// Rtree stores s_len entries per node (row-vectors), Mtree stores m_len entries per node (ring elements)
+void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree, int ell, const rforest_ops *ops)
 {
     mpz_t w;
-    int mn = ops->msize(d, ops->ctx);  // entries per ring element
-    int vn = r * d;                     // entries in row-vector block
+    int mn = ops->m_len;
+    int sn = ops->s_len;
     int i;
 
-    mpz_t *R = mpz_vec_alloc_and_init(vn);
+    mpz_t *R = mpz_vec_alloc_and_init(sn);
     mpz_t *M = mpz_vec_alloc_and_init(mn);
     mpz_init(w);
-    ops->mod(Rtree[0], V, vn, mtree[0][0], ops->ctx);
+    ops->s_reduce(Rtree[0], V, mtree[0][0], ops->ctx);
     for (i = 1; i <= ell-4; i++) {
         for (long j = (1L<<i)-1; j >= 0; j--) {
             if (!(j&1)) {
-                ops->mod(Rtree[i]+j*vn, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce(Rtree[i]+j*sn, Rtree[i-1]+(j/2)*sn, mtree[i][j], ops->ctx);
             } else {
-                ops->mod(M, Mtree[i]+(j-1)*mn, mn, mtree[i][j], ops->ctx);
-                ops->mod(R, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
-                ops->rmult(Rtree[i]+j*vn, R, r, M, d, w, ops->ctx);
-                ops->mod(Rtree[i]+j*vn, Rtree[i]+j*vn, vn, mtree[i][j], ops->ctx);
+                ops->m_reduce(M, Mtree[i]+(j-1)*mn, mtree[i][j], ops->ctx);
+                ops->s_reduce(R, Rtree[i-1]+(j/2)*sn, mtree[i][j], ops->ctx);
+                ops->s_act(Rtree[i]+j*sn, R, M, w, ops->ctx);
+                ops->s_reduce(Rtree[i]+j*sn, Rtree[i]+j*sn, mtree[i][j], ops->ctx);
             }
         }
     }
@@ -185,17 +185,17 @@ void rtree_reduce_rows_ex (mpz_t **Rtree, mpz_t *V, mpz_t **Mtree, mpz_t **mtree
     for (; i <= ell; i++) {
         for (long j = (1L<<i)-1; j >= 0; j--) {
             if (!(j&1)) {
-                ops->mod_hard(Rtree[i]+j*vn, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce_hard(Rtree[i]+j*sn, Rtree[i-1]+(j/2)*sn, mtree[i][j], ops->ctx);
             } else {
-                ops->mod_hard(R, Rtree[i-1]+(j/2)*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_reduce_hard(R, Rtree[i-1]+(j/2)*sn, mtree[i][j], ops->ctx);
                 // don't reduce the sibling matrix
-                ops->rmult(Rtree[i]+j*vn, R, r, Mtree[i]+(j-1)*mn, d, w, ops->ctx);
-                ops->mod(Rtree[i]+j*vn, Rtree[i]+j*vn, vn, mtree[i][j], ops->ctx);
+                ops->s_act(Rtree[i]+j*sn, R, Mtree[i]+(j-1)*mn, w, ops->ctx);
+                ops->s_reduce(Rtree[i]+j*sn, Rtree[i]+j*sn, mtree[i][j], ops->ctx);
             }
         }
     }
     mpz_clear(w);
-    mpz_vec_clear_and_free(R, vn);
+    mpz_vec_clear_and_free(R, sn);
     mpz_vec_clear_and_free(M, mn);
 }
 

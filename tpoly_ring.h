@@ -88,16 +88,17 @@ void tpoly_rmult(mpz_t *C, mpz_t *A, int r, mpz_t *B, int d, tpoly_ring *ring, m
 
 /* --- rforest_ops integration --- */
 
-/* Create an rforest_ops backed by a tpoly_ring.
-   The returned ops->ctx points to an internally allocated tpoly_ring.
-   Caller must call rforest_ops_tpoly_free() when done.
+/* Initialise an rforest_ops backed by a tpoly_ring.
+   Sets m_len = C(nvars+trunc-1, nvars), s_len = rows * m_len.
+   Caller must call rforest_ops_tpoly_clear() when done.
 
    Usage:
-     rforest_ops *ops = rforest_ops_tpoly(nvars, trunc);
-     rforest_ex(A, V, rows, M, deg, dim, m, kbase, ks, n, z, kappa, ops);
-     rforest_ops_tpoly_free(ops);
+     rforest_ops ops;
+     rforest_ops_tpoly_init(&ops, nvars, trunc, rows);
+     rforest_ex(A, V, M, deg, m, kbase, ks, n, z, kappa, &ops);
+     rforest_ops_tpoly_clear(&ops);
 */
-rforest_ops *rforest_ops_tpoly(int nvars, int trunc);
-void rforest_ops_tpoly_free(rforest_ops *ops);
+void rforest_ops_tpoly_init(rforest_ops *ops, int nvars, int trunc, int rows);
+void rforest_ops_tpoly_clear(rforest_ops *ops);
 
 #endif
