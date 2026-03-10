@@ -8,11 +8,11 @@ INSTALL_ROOT = /usr/local
 
 MPZFFTHEADERS = zzcrt.h zzmem.h zzmisc.h mpzfft_moduli.h mpnfft.h mpnfft_mod.h fermat.h split.h reduce.h split_reduce.h crt.h recompose.h crt_recompose.h  fft62/arith128.h fft62/mod62.h fft62/fft62.h
 MPZFFTOBJECTS = zzmisc.o moduli.o split.o reduce.o split_reduce.o crt.o recompose.o crt_recompose.o mpnfft.o fermat.o mpnfft_mod.o mpzfft.o fft62/mod62.o fft62/fft62.o zzmem.o
-RFORESTHEADERS = hwmpz.h hwmpz_tune.h hwmem.h rtree.h
-RFORESTOBJECTS = hwmpz.o hwmpz_tune.o hwmem.o rtree.o rforest.o
+RFORESTHEADERS = hwmpz.h hwmpz_tune.h hwmem.h rtree.h rforest_ops.h tpoly_ring.h
+RFORESTOBJECTS = hwmpz.o hwmpz_tune.o hwmem.o rtree.o rforest.o rforest_ops.o tpoly_ring.o
 HEADERS = $(MPZFFTHEADERS) $(RFORESTHEADERS)
 OBJECTS = $(MPZFFTOBJECTS) $(RFORESTOBJECTS)
-PROGRAMS = test_rforest
+PROGRAMS = test_rforest bench_rforest test_tpoly
 
 all: librforest.a $(PROGRAMS)
 
@@ -36,6 +36,12 @@ librforest.a: $(OBJECTS)
 test_rforest: test_rforest.o librforest.a rforest.h
 	$(CC) $(LDFLAGS) -o $@ $< librforest.a $(LIBS)
 
+bench_rforest: bench_rforest.o librforest.a rforest.h
+	$(CC) $(LDFLAGS) -o $@ $< librforest.a $(LIBS)
+
+test_tpoly: test_tpoly.o librforest.a rforest.h
+	$(CC) $(LDFLAGS) -o $@ $< librforest.a $(LIBS)
+
 ##### hwlpoly modules
 
 hwmem.o: hwmem.c hwmem.h
@@ -50,10 +56,22 @@ hwmpz_tune.o: hwmpz_tune.c hwmem.h hwmpz.h
 rtree.o: rtree.c rtree.h hwmem.h hwmpz.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
 
-rforest.o: rforest.c rforest.h hwmem.h hwmpz.h
+rforest.o: rforest.c rforest.h rforest_ops.h hwmem.h hwmpz.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
+
+rforest_ops.o: rforest_ops.c rforest_ops.h hwmpz.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
+
+tpoly_ring.o: tpoly_ring.c tpoly_ring.h rforest_ops.h hwmpz.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
 
 test_rforest.o: test_rforest.c rforest.h hwmem.h hwmpz.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
+
+bench_rforest.o: bench_rforest.c rforest.h hwmem.h hwmpz.h
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
+
+test_tpoly.o: test_tpoly.c tpoly_ring.h rforest_ops.h hwmpz.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ -c $<
 
 ##### mpzfft C modules

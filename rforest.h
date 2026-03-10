@@ -1,6 +1,8 @@
 #ifndef _INCLUDE_RFOREST_
 #define _INCLUDE_RFOREST_
 
+#include "rforest_ops.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
